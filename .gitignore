@@ -1,0 +1,23 @@
+# IDE & Editor
+.cursor/
+.agents/
+.codeatlas/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Rules
+.windsurfrules
+CLAUDE.md
+.gemini/
+
+# Dependencies
+node_modules/
+
+# Build
+dist/

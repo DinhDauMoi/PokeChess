@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description"
+        content="PokeChess - A Pokemon auto-battler game inspired by TFT. Build your team, activate synergies, and battle!">
+    <title>⚔️ PokeChess</title>
+    <link rel="icon"
+        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'></text></svg>">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+    <div id="game-container">
+        <!-- ═══ Top Bar ═══ -->
+        <header id="top-bar">
+            <div class="top-section">
+                <span class="top-label">Round</span>
+                <span class="top-value round-val" id="round-display">1</span>
+            </div>
+            <div class="top-section">
+                <span class="top-label">Timer</span>
+                <span id="timer-display">30</span>
+            </div>
+            <div class="top-section">
+                <span class="top-label">HP</span>
+                <span class="top-value hp-val" id="hp-display">100</span>
+                <div id="hp-bar-wrap">
+                    <div id="hp-fill"></div>
+                </div>
+            </div>
+            <div class="top-section">
+                <span class="top-label">Gold</span>
+                <span class="top-value gold-val" id="gold-display">0</span>
+                <span class="income-badge" id="income-display">+5</span>
+            </div>
+            <div class="top-section">
+                <span class="top-label">Lv</span>
+                <span class="top-value" id="level-display">1</span>
+                <span class="top-label">XP</span>
+                <span id="xp-display">0/2</span>
+            </div>
+            <div class="top-spacer"></div>
+            <span id="unit-cap">0/1</span>
+            <span class="streak-badge" id="streak-display"></span>
+            <span id="opponent-info"></span>
+            <span id="phase-display" class="top-label">7 trainers left</span>
+        </header>
+
+        <!-- ═══ Game Area ═══ -->
+        <div id="game-area">
+            <!-- Synergy Panel -->
+            <aside id="synergy-panel">
+                <h3>Synergies</h3>
+                <p class="syn-empty">Place Pokémon to activate synergies</p>
+            </aside>
+
+            <!-- Board -->
+            <div id="board-container">
+                <div id="enemy-board" class="board-grid"></div>
+                <div id="player-board" class="board-grid"></div>
+            </div>
+
+            <!-- Leaderboard Panel -->
+            <aside id="leaderboard-panel">
+                <h3>🏆 Ranking</h3>
+                <div id="leaderboard-list"></div>
+            </aside>
+        </div>
+
+        <!-- ═══ Bench ═══ -->
+        <div id="bench-container">
+            <div id="bench-slots"></div>
+        </div>
+
+        <!-- ═══ Shop ═══ -->
+        <div id="shop-container">
+            <div class="shop-controls">
+                <button id="btn-refresh">🔄 Refresh (2g) [D]</button>
+                <button id="btn-buy-xp">📈 Buy XP (4g) [F]</button>
+                <button id="btn-lock">🔓 Lock</button>
+                <button id="btn-start-battle">⚔️ Battle! [Space]</button>
+            </div>
+            <div id="shop-cards"></div>
+        </div>
+    </div>
+
+    <!-- ═══ Info Panels (corner toggle) ═══ -->
+    <div id="info-panels">
+        <button id="btn-type-chart" class="info-toggle-btn" title="Type Effectiveness">
+            ⚡ Types
+        </button>
+        <button id="btn-dmg-formula" class="info-toggle-btn" title="Damage Formula">
+            📊 DMG
+        </button>
+        <button id="btn-settings" class="info-toggle-btn" title="Sound Settings">
+            🔊 Sound
+        </button>
+    </div>
+
+    <!-- Type Chart Panel -->
+    <div id="type-chart-panel" class="info-panel hidden">
+        <div class="info-panel-header">
+            <h3>⚡ Type Effectiveness</h3>
+            <button class="info-close-btn" data-target="type-chart-panel">✕</button>
+        </div>
+        <div id="type-chart-content"></div>
+        <div class="info-legend">
+            <span class="legend-item super-eff">1.5× Super Effective</span>
+            <span class="legend-item not-eff">0.7× Not Very Effective</span>
+            <span class="legend-item immune">0× Immune</span>
+        </div>
+    </div>
+
+    <!-- Damage Formula Panel -->
+    <div id="dmg-formula-panel" class="info-panel hidden">
+        <div class="info-panel-header">
+            <h3>📊 Damage & Economy</h3>
+            <button class="info-close-btn" data-target="dmg-formula-panel">✕</button>
+        </div>
+        <div id="dmg-formula-content">
+            <div class="formula-section">
+                <div class="formula-title">⚔ Attack Damage</div>
+                <div class="formula-box">
+                    <code>DMG = ATK × TypeMult × (100 / (100 + DEF))</code>
+                </div>
+                <p class="formula-note">Crit: ×1.5 (chance based on synergy)</p>
+            </div>
+            <div class="formula-section">
+                <div class="formula-title">💔 HP Loss (Bên thua nhận sát thương)</div>
+                <div class="formula-box highlight">
+                    <code>HP Loss = Base + (Tướng bên thắng còn sống × Per Unit)</code>
+                </div>
+                <table class="formula-table">
+                    <tr><th>Stage</th><th>Base</th><th>Per Unit</th></tr>
+                    <tr><td>2</td><td>0</td><td>+1</td></tr>
+                    <tr><td>3</td><td>2</td><td>+1</td></tr>
+                    <tr><td>4</td><td>5</td><td>+2</td></tr>
+                    <tr><td>5</td><td>10</td><td>+2</td></tr>
+                    <tr><td>6+</td><td>15</td><td>+3</td></tr>
+                </table>
+                <div id="dmg-live-calc" class="formula-live"></div>
+            </div>
+            <div class="formula-section">
+                <div class="formula-title">💰 Income (mỗi round)</div>
+                <div class="formula-box">
+                    <code>Gold = Base + Interest + Streak</code>
+                </div>
+                <table class="formula-table">
+                    <tr><th>Nguồn</th><th>Điều kiện</th><th>Gold</th></tr>
+                    <tr><td>🪙 Cơ bản</td><td>Mỗi round (stage 2+)</td><td>+5</td></tr>
+                    <tr><td>💰 Lãi</td><td>Mỗi 10g đang có</td><td>+1 (max +5)</td></tr>
+                    <tr><td>🔥 2 streak</td><td>2 thắng/thua liên tiếp</td><td>+1</td></tr>
+                    <tr><td>🔥 3-4 streak</td><td>3-4 thắng/thua liên tiếp</td><td>+2</td></tr>
+                    <tr><td>🔥 5+ streak</td><td>5+ thắng/thua liên tiếp</td><td>+3</td></tr>
+                </table>
+                <div id="dmg-bot-calc" class="formula-live"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sound Settings Panel -->
+    <div id="settings-panel" class="info-panel hidden">
+        <div class="info-panel-header">
+            <h3>🔊 Sound Settings</h3>
+            <button class="info-close-btn" data-target="settings-panel">✕</button>
+        </div>
+        <div class="settings-content">
+            <div class="setting-row">
+                <label>🎵 Master Volume</label>
+                <input type="range" id="vol-master" min="0" max="100" value="60" class="vol-slider">
+                <span class="vol-value" id="vol-master-val">60%</span>
+            </div>
+            <div class="setting-row">
+                <label>🎶 BGM</label>
+                <input type="range" id="vol-bgm" min="0" max="100" value="30" class="vol-slider">
+                <span class="vol-value" id="vol-bgm-val">30%</span>
+            </div>
+            <div class="setting-row">
+                <label>🔔 SFX</label>
+                <input type="range" id="vol-sfx" min="0" max="100" value="50" class="vol-slider">
+                <span class="vol-value" id="vol-sfx-val">50%</span>
+            </div>
+            <div class="setting-row">
+                <label>🐾 Pokémon Cries</label>
+                <input type="range" id="vol-cry" min="0" max="100" value="40" class="vol-slider">
+                <span class="vol-value" id="vol-cry-val">40%</span>
+            </div>
+            <div class="setting-row setting-buttons">
+                <button id="btn-bgm-toggle" class="setting-btn">▶ Play BGM</button>
+                <button id="btn-mute-all" class="setting-btn">🔇 Mute All</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══ Sell Zone (appears on drag) ═══ -->
+    <div id="sell-zone">🗑️ Drag here to sell</div>
+
+    <!-- ═══ Battle Overlay ═══ -->
+    <div id="battle-overlay">
+        <div id="battle-board"></div>
+    </div>
+
+    <!-- ═══ Result Overlay ═══ -->
+    <div id="result-overlay">
+        <div id="result-text"></div>
+    </div>
+
+    <!-- ═══ Game Over ═══ -->
+    <div id="game-over-overlay">
+        <div id="game-over-text"></div>
+    </div>
+
+    <!-- Scripts (order matters) -->
+    <script src="js/data.js"></script>
+    <script src="js/game.js"></script>
+    <script src="js/battle.js"></script>
+    <script src="js/sound.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/main.js"></script>
+</body>
+
+</html>
