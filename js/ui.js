@@ -152,6 +152,140 @@ const UI = {
 
         // Build the type chart once
         this._buildTypeChart();
+
+        // ── Battle Speed Toggle ──
+        this._battleSpeed = 1;
+        const speedBtn = document.getElementById('btn-battle-speed');
+        if (speedBtn) {
+            speedBtn.addEventListener('click', () => {
+                const speeds = [1, 2, 3];
+                const labels = ['▶ x1', '▶▶ x2', '▶▶▶ x3'];
+                const idx = (speeds.indexOf(this._battleSpeed) + 1) % speeds.length;
+                this._battleSpeed = speeds[idx];
+                speedBtn.textContent = labels[idx];
+                // Update running engine's tick rate
+                if (Game.battleEngine && Game.battleEngine.running) {
+                    Game.battleEngine.TICK_RATE = Math.round(50 / this._battleSpeed);
+                }
+            });
+        }
+
+        // ── Shop Odds Tooltip (hover level display) ──
+        const levelWrap = this.els.level.closest('.top-stat') || this.els.level.parentElement;
+        if (levelWrap) {
+            levelWrap.style.cursor = 'help';
+            levelWrap.addEventListener('mouseenter', () => {
+                this._showShopOddsTooltip(levelWrap);
+            });
+            levelWrap.addEventListener('mouseleave', () => {
+                const existing = document.getElementById('shop-odds-tooltip');
+                if (existing) existing.remove();
+            });
+        }
+
+        // ── Star-up Animation ──
+        window.addEventListener('pokechess-starup', (e) => {
+            const { uid, newStar } = e.detail;
+            const unitEl = document.querySelector(`[data-uid="${uid}"]`);
+            if (!unitEl) return;
+
+            // Flash golden glow
+            unitEl.classList.add('star-up-flash');
+            setTimeout(() => unitEl.classList.remove('star-up-flash'), 1200);
+
+            // Burst particles
+            const rect = unitEl.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const stars = newStar === 3 ? '★★★' : '★★';
+            for (let i = 0; i < 8; i++) {
+                const p = document.createElement('div');
+                p.className = 'starup-particle';
+                p.textContent = i % 2 === 0 ? '⭐' : '✨';
+                p.style.left = `${cx}px`;
+                p.style.top = `${cy}px`;
+                const angle = (i / 8) * Math.PI * 2;
+                p.style.setProperty('--dx', `${Math.cos(angle) * 60}px`);
+                p.style.setProperty('--dy', `${Math.sin(angle) * 60}px`);
+                document.body.appendChild(p);
+                setTimeout(() => p.remove(), 800);
+            }
+            // Show star text
+            const starLabel = document.createElement('div');
+            starLabel.className = 'starup-label';
+            starLabel.textContent = stars;
+            starLabel.style.left = `${cx}px`;
+            starLabel.style.top = `${cy - 30}px`;
+            document.body.appendChild(starLabel);
+            setTimeout(() => starLabel.remove(), 1200);
+        });
+    },
+
+    // ── Shop Odds Tooltip ──
+    _showShopOddsTooltip(anchor) {
+        const existing = document.getElementById('shop-odds-tooltip');
+        if (existing) existing.remove();
+
+        const odds = SHOP_ODDS[Game.player.level] || SHOP_ODDS[1];
+        const tip = document.createElement('div');
+        tip.id = 'shop-odds-tooltip';
+        tip.className = 'shop-odds-tip';
+        tip.innerHTML = `<div class="sot-title">🎲 Tỷ lệ shop — Lv.${Game.player.level}</div>` +
+            odds.map((pct, i) => {
+                const cost = i + 1;
+                const color = COST_COLORS[cost] || '#fff';
+                const bar = `<div class="sot-bar" style="width:${pct}%;background:${color}"></div>`;
+                return `<div class="sot-row">
+                    <span class="sot-cost" style="color:${color}">${cost}💰</span>
+                    <div class="sot-bar-wrap">${bar}</div>
+                    <span class="sot-pct">${pct}%</span>
+                </div>`;
+            }).join('');
+
+        const rect = anchor.getBoundingClientRect();
+        tip.style.left = `${rect.left}px`;
+        tip.style.top = `${rect.bottom + 6}px`;
+        document.body.appendChild(tip);
+    },
+
+    // ── DPS Meter (persistent, fixed top-right) ──
+    _updateDpsMeter(allPlayerUnits, roundLabel) {
+        if (!allPlayerUnits || allPlayerUnits.length === 0) return;
+
+        const sorted = [...allPlayerUnits]
+            .filter(u => u._totalDmg > 0)
+            .sort((a, b) => b._totalDmg - a._totalDmg);
+        if (sorted.length === 0) return;
+
+        // Get or create the persistent element
+        let dpsEl = document.getElementById('dps-meter-fixed');
+        if (!dpsEl) {
+            dpsEl = document.createElement('div');
+            dpsEl.id = 'dps-meter-fixed';
+            dpsEl.className = 'dps-meter show';
+            document.body.appendChild(dpsEl);
+        }
+
+        const maxDmg = sorted[0]._totalDmg;
+        const label = roundLabel || Game.getStageRoundLabel();
+        const medals = ['🥇','🥈','🥉'];
+        dpsEl.innerHTML = `<div class="dps-title">⚔ DPS — ${label}</div>` +
+            sorted.map((u, i) => {
+                const pct = Math.round((u._totalDmg / maxDmg) * 100);
+                const prefix = medals[i] || `#${i+1}`;
+                return `<div class="dps-row">
+                    <img src="${spriteURL(u.id)}" onerror="this.src='${staticURL(u.id)}'">
+                    <div class="dps-bar-wrap">
+                        <div class="dps-bar" style="width:${pct}%"></div>
+                        <span>${prefix} ${u.name} ${u._totalDmg}</span>
+                    </div>
+                </div>`;
+            }).join('');
+
+        // Pulse animation on update
+        dpsEl.classList.remove('dps-updated');
+        void dpsEl.offsetWidth;
+        dpsEl.classList.add('dps-updated');
     },
 
     // ── Board Rendering (Square Grid) ──
@@ -316,7 +450,10 @@ const UI = {
         if (old) old.remove();
 
         const stats = Game.getUnitStats(unit);
-        const typeIcons = unit.types.map(t => `<span style="color:${TYPE_COLORS[t]}">${SYNERGIES[t]?.icon || ''} ${t}</span>`).join(' ');
+        const regularTypes = unit.types.filter(t => !SYNERGIES[t]?.exclusive);
+        const exclusiveTypes = unit.types.filter(t => SYNERGIES[t]?.exclusive);
+        const typeIcons = regularTypes.map(t => `<span style="color:${TYPE_COLORS[t]}">${SYNERGIES[t]?.icon || ''} ${t}</span>`).join(' ');
+        const exclusiveLabel = exclusiveTypes.map(t => `<span style="color:#FFD700">★ ${SYNERGIES[t]?.name || t}</span>`).join(' ');
         const sellVal = unit.cost * unit.stars;
 
         const tip = document.createElement('div');
@@ -327,6 +464,7 @@ const UI = {
                 <div>
                     <div class="tt-name">${unit.name} ${'★'.repeat(unit.stars)}</div>
                     <div class="tt-types">${typeIcons}</div>
+                    ${exclusiveLabel ? `<div class="tt-types" style="margin-top:2px">${exclusiveLabel}</div>` : ''}
                 </div>
             </div>
             <div class="tt-stats">
@@ -398,20 +536,23 @@ const UI = {
             }
 
             card.className = `shop-card cost-${template.cost}`;
-            const typeIcons = template.types.map(t => SYNERGIES[t]?.icon || '').join(' ');
-            const typeNames = template.types.join(' / ');
+            const regularTypes = template.types.filter(t => !SYNERGIES[t]?.exclusive);
+            const exclusiveTypes = template.types.filter(t => SYNERGIES[t]?.exclusive);
+            const typeIcons = regularTypes.map(t => SYNERGIES[t]?.icon || '').join(' ');
+            const typeNames = regularTypes.join(' / ');
+            const exclusiveBadge = exclusiveTypes.map(t => `<span class="shop-exclusive-badge">${SYNERGIES[t]?.icon || ''} ${SYNERGIES[t]?.name || t}</span>`).join('');
 
             // Check for star-up potential
             const counts = ownedCount[template.id] || { 1: 0, 2: 0, 3: 0 };
             let starBadge = '';
             let hasOwned = (counts[1] + counts[2] + counts[3]) > 0;
 
-            if (counts[2] >= 2) {
-                // Buying this would give 3x 2★ → upgrade to 3★
+            if (counts[2] >= 2 && counts[1] >= 2) {
+                // 2x 2★ + 2x 1★ = 8 copies, buying 9th → 3x1★→2★ → 3x2★→3★
                 starBadge = '<div class="shop-star-badge star3">★★★</div>';
                 card.classList.add('shop-star-up', 'shop-star3');
             } else if (counts[1] >= 2) {
-                // Buying this would give 3x 1★ → upgrade to 2★
+                // 2x 1★, buying 3rd → 3x1★ → upgrade to 2★
                 starBadge = '<div class="shop-star-badge star2">★★</div>';
                 card.classList.add('shop-star-up', 'shop-star2');
             } else if (hasOwned) {
@@ -419,14 +560,21 @@ const UI = {
                 card.classList.add('shop-has-copy');
             }
 
+            const discount = Game.getAugmentBonus('discount');
+            const finalCost = Math.max(1, template.cost - discount);
+            const costDisplay = discount > 0 && finalCost < template.cost
+                ? `<s style="opacity:0.5">${template.cost}</s> ${finalCost}💰`
+                : `${template.cost}💰`;
+
             card.innerHTML = `
                 ${starBadge}
-                <div class="shop-cost">${template.cost}💰</div>
+                <div class="shop-cost">${costDisplay}</div>
                 <img src="${spriteURL(template.id)}" 
                      onerror="this.src='${staticURL(template.id)}'"
                      class="shop-sprite" draggable="false">
                 <div class="shop-name">${template.name}</div>
                 <div class="shop-types">${typeIcons} ${typeNames}</div>
+                ${exclusiveBadge ? `<div class="shop-exclusive-row">${exclusiveBadge}</div>` : ''}
                 <div class="shop-stats">
                     <span>❤${template.hp}</span>
                     <span>⚔${template.atk}</span>
@@ -447,14 +595,33 @@ const UI = {
                 }
             });
 
+            // ── Synergy Preview on Hover ──
+            card.addEventListener('mouseenter', () => {
+                const types = template.types.filter(t => !SYNERGIES[t]?.exclusive);
+                document.querySelectorAll('.syn-row').forEach(row => {
+                    const synType = row.dataset.synType;
+                    if (types.includes(synType)) {
+                        row.classList.add('syn-preview');
+                    }
+                });
+            });
+            card.addEventListener('mouseleave', () => {
+                document.querySelectorAll('.syn-row.syn-preview').forEach(r => r.classList.remove('syn-preview'));
+            });
+
             this.els.shopCards.appendChild(card);
         });
     },
 
     // ── Synergy Panel ──
     updateSynergies() {
-        const synergies = Game.getActiveSynergies();
-        this.els.synergyPanel.innerHTML = '<h3>Synergies</h3>';
+        // If viewing a bot, show THAT bot's synergies
+        const viewingBot = Game.viewingPlayer;
+        const synergies = viewingBot
+            ? Game.getActiveSynergies(viewingBot.board)
+            : Game.getActiveSynergies();
+        const label = viewingBot ? `${viewingBot.name}'s Synergies` : 'Synergies';
+        this.els.synergyPanel.innerHTML = `<h3>${label}</h3>`;
 
         // Ensure tooltip container exists
         let synTip = document.getElementById('syn-tooltip');
@@ -465,9 +632,13 @@ const UI = {
             document.body.appendChild(synTip);
         }
 
-        // Sort: active first, then by count
+        // Sort: exclusive first, then active, then by count
         const entries = Object.entries(synergies)
             .sort((a, b) => {
+                // Exclusive always on top
+                if (a[1].isExclusive && !b[1].isExclusive) return -1;
+                if (!a[1].isExclusive && b[1].isExclusive) return 1;
+                // Then active vs inactive
                 if (a[1].tier >= 0 && b[1].tier < 0) return -1;
                 if (a[1].tier < 0 && b[1].tier >= 0) return 1;
                 return b[1].count - a[1].count;
@@ -480,14 +651,22 @@ const UI = {
 
         entries.forEach(([type, syn]) => {
             const active = syn.tier >= 0;
+            const isExclusive = syn.isExclusive;
             const el = document.createElement('div');
-            el.className = `syn-item ${active ? 'active' : 'inactive'}`;
-            el.style.setProperty('--syn-color', TYPE_COLORS[type] || '#888');
+            el.className = `syn-item syn-row ${active ? 'active' : 'inactive'} ${isExclusive ? 'exclusive' : ''}`;
+            el.dataset.synType = type;
+            el.style.setProperty('--syn-color', TYPE_COLORS[type] || (isExclusive ? '#FFD700' : '#888'));
 
-            const bpText = syn.bp.map((bp, i) => {
-                const reached = syn.count >= bp;
-                return `<span class="${reached ? 'bp-reached' : 'bp-pending'}">${bp}</span>`;
-            }).join('/');
+            let bpText;
+            if (isExclusive) {
+                // Exclusive: just show "1" always reached
+                bpText = '<span class="bp-reached">★</span>';
+            } else {
+                bpText = syn.bp.map((bp, i) => {
+                    const reached = syn.count >= bp;
+                    return `<span class="${reached ? 'bp-reached' : 'bp-pending'}">${bp}</span>`;
+                }).join('/');
+            }
 
             el.innerHTML = `
                 <div class="syn-icon">${syn.icon}</div>
@@ -495,7 +674,7 @@ const UI = {
                     <div class="syn-name">${syn.name}</div>
                     <div class="syn-count">${syn.count} ${bpText}</div>
                 </div>
-                ${active ? `<div class="syn-bonus">${syn.desc[syn.tier]}</div>` : ''}
+                ${active ? `<div class="syn-bonus${isExclusive ? ' exclusive-bonus' : ''}">${syn.desc[syn.tier]}</div>` : ''}
             `;
 
             // Hover tooltip — show ALL Pokémon of this type (owned = bright, unowned = dimmed)
@@ -523,9 +702,10 @@ const UI = {
                     </div>`;
                 }).join('');
 
+                const headerClass = isExclusive ? 'syn-tip-header exclusive-header' : 'syn-tip-header';
                 synTip.innerHTML = `
-                    <div class="syn-tip-header" style="color:${TYPE_COLORS[type] || '#fff'}">
-                        ${syn.icon} ${syn.name} — ${type}
+                    <div class="${headerClass}" style="color:${TYPE_COLORS[type] || (isExclusive ? '#FFD700' : '#fff')}">
+                        ${syn.icon} ${syn.name} — ${isExclusive ? '★ Exclusive' : type}
                     </div>
                     <div class="syn-tip-list">${pokesHtml}</div>
                     ${active ? `<div class="syn-tip-bonus">${syn.desc[syn.tier]}</div>` : ''}
@@ -567,9 +747,27 @@ const UI = {
 
     updateGold() {
         this.els.gold.textContent = Game.player.gold;
-        this.els.income.textContent = `+${Game.getIncome()}`;
-        this.els.streak.textContent = Game.streak > 0 ? `🔥${Game.streak}W` :
-                                      Game.streak < 0 ? `💀${Math.abs(Game.streak)}L` : '';
+        // Income breakdown
+        const base = Game.stage >= 2 ? 5 : 3;
+        const interest = Math.min(5, Math.floor(Game.player.gold / 10));
+        const absStreak = Math.abs(Game.streak);
+        let streakBonus = 0;
+        if (absStreak >= 5) streakBonus = 3;
+        else if (absStreak >= 3) streakBonus = 2;
+        else if (absStreak >= 2) streakBonus = 1;
+        const total = base + interest + streakBonus;
+        this.els.income.textContent = `+${total}`;
+        this.els.income.title = `Base: +${base} | Interest: +${interest} | Streak: +${streakBonus}`;
+        // Streak display with gold bonus
+        if (Game.streak > 0) {
+            this.els.streak.textContent = `🔥${Game.streak}W${streakBonus ? ` (+${streakBonus}g)` : ''}`;
+            this.els.streak.style.color = '#FF6B35';
+        } else if (Game.streak < 0) {
+            this.els.streak.textContent = `💀${Math.abs(Game.streak)}L${streakBonus ? ` (+${streakBonus}g)` : ''}`;
+            this.els.streak.style.color = '#F44336';
+        } else {
+            this.els.streak.textContent = '';
+        }
     },
 
     updateLevel() {
@@ -590,7 +788,9 @@ const UI = {
     },
 
     updateRound() {
-        this.els.round.textContent = Game.getStageRoundLabel();
+        const label = Game.getStageRoundLabel();
+        const pveBadge = Game.isPvE ? ' 🌿PvE' : '';
+        this.els.round.textContent = label + pveBadge;
         const allAlive = [Game.player, ...Game.opponents].filter(p => p.alive).length;
         this.els.phase.textContent = `${allAlive}/8 alive`;
     },
@@ -604,7 +804,9 @@ const UI = {
 
     updateOpponentInfo() {
         if (Game.currentOpponent) {
-            this.els.opponentInfo.textContent = `VS ${Game.currentOpponent.name}`;
+            const enemyCount = Game.currentOpponent.board.filter(u => u !== null).length;
+            const estDmg = Game.calcDamage(enemyCount);
+            this.els.opponentInfo.innerHTML = `VS ${Game.currentOpponent.name} <span style="color:#F44336;font-size:0.85em" title="Estimated damage if you lose">⚠️-${estDmg}HP</span>`;
             this.els.opponentInfo.classList.add('show');
         }
     },
@@ -669,12 +871,14 @@ const UI = {
                     if (Game.phase === 'battle' && p.ref === Game.currentOpponent) {
                         Game.viewingPlayer = null;
                         this._updateEnemyBoard();
+                        this.updateSynergies();
                         this.renderLeaderboard();
                         this._stopSpectateBattle();
                         return;
                     }
                     Game.viewingPlayer = p.ref;
                     this._updateEnemyBoard();
+                    this.updateSynergies();
                     this.renderLeaderboard();
                     if (Game.phase === 'battle') {
                         this._startSpectateBattle(p.ref);
@@ -685,6 +889,7 @@ const UI = {
                 entry.addEventListener('click', () => {
                     Game.viewingPlayer = null;
                     this._updateEnemyBoard();
+                    this.updateSynergies();
                     this.renderLeaderboard();
                     if (Game.phase === 'battle') {
                         this._stopSpectateBattle();
@@ -764,18 +969,10 @@ const UI = {
         this.updateSynergies();
         this.updateUnitCap();
 
-        // Handle BYE round (no opponent — odd number of alive players)
+        // No opponent means all bots are dead → VICTORY
         if (!Game.currentOpponent) {
-            this._showByeBanner();
-            // Resolve other bot-vs-bot pairings
-            Game._resolveOtherPairings();
-            Game._advanceRound();
-            Game.phase = 'result';
-            setTimeout(() => {
-                Game.startRound();
-                this.renderAll();
-                this.startTimer();
-            }, 1500);
+            Game.gameOver = true;
+            this.showGameOver();
             return;
         }
 
@@ -795,7 +992,7 @@ const UI = {
                 Game.currentOpponent.board,
                 synergies,
                 () => {},
-                (playerWon, remaining) => this._onBattleEnd(playerWon, remaining)
+                (playerWon, remaining, allP, allE) => this._onBattleEnd(playerWon, remaining, allP, allE)
             );
             engine.start(boardContainer);
             Game.battleEngine = engine;
@@ -887,19 +1084,25 @@ const UI = {
         boardContainer.classList.add('battle-mode');
     },
 
-    _onBattleEnd(playerWon, remaining) {
+    _onBattleEnd(playerWon, remaining, allPlayerUnits, allEnemyUnits) {
         this._cleanupBattle();
         const boardContainer = document.getElementById('board-container');
 
+        // Capture round label BEFORE endBattle advances the round
+        const roundLabel = Game.getStageRoundLabel();
+
         // Calculate damage BEFORE endBattle modifies state
-        // remaining = winner's surviving units
         const dmg = Game.calcDamage(remaining.length);
-        const dmgDisplay = playerWon
-            ? `dealt ${dmg} dmg`
-            : `-${dmg} HP`;
+        let dmgDisplay = playerWon ? `dealt ${dmg} dmg` : `-${dmg} HP`;
 
         Game.endBattle(playerWon, remaining);
         SoundManager.playSFX(playerWon ? 'victory' : 'defeat');
+
+        // PvE gold reward display
+        if (playerWon && Game._lastPvEGold) {
+            dmgDisplay += ` +${Game._lastPvEGold}💰`;
+            Game._lastPvEGold = 0;
+        }
 
         const resultBanner = document.createElement('div');
         resultBanner.className = `result-banner ${playerWon ? 'win' : 'lose'}`;
@@ -908,6 +1111,9 @@ const UI = {
             : `💀 DEFEAT! <small>${dmgDisplay}</small>`;
         boardContainer.appendChild(resultBanner);
         setTimeout(() => resultBanner.classList.add('show'), 50);
+
+        // ── DPS Meter (persistent, top-right) ──
+        this._updateDpsMeter(allPlayerUnits, roundLabel);
 
         this.updateHP();
         this.updateRound();
@@ -932,12 +1138,241 @@ const UI = {
             this.renderBench();
             this.updateAll();
             this.renderShop();
-            this.startTimer();
+            this.updateAugmentBar();
+
+            // Priority: Carousel → Augment → Spinner → Normal
+            if (Game.isCarouselRound()) {
+                this.showCarouselOverlay(() => {
+                    if (Game.isAugmentRound()) {
+                        this.showAugmentOverlay(() => this.startTimer());
+                    } else if (Game.isSpinnerRound()) {
+                        this.showSpinner(() => this.startTimer());
+                    } else {
+                        this.startTimer();
+                    }
+                });
+            } else if (Game.isAugmentRound()) {
+                this.showAugmentOverlay(() => {
+                    if (Game.isSpinnerRound()) {
+                        this.showSpinner(() => this.startTimer());
+                    } else {
+                        this.startTimer();
+                    }
+                });
+            } else if (Game.isSpinnerRound()) {
+                this.showSpinner(() => this.startTimer());
+            } else {
+                this.startTimer();
+            }
 
             // Sync lock button with current state
             this.els.btnLock.classList.toggle('locked', Game.shopLocked);
             this.els.btnLock.textContent = Game.shopLocked ? '🔒 Locked' : '🔓 Lock';
         }, 2500);
+    },
+
+    // ── Augment Selection Overlay ──
+    showAugmentOverlay(onComplete) {
+        const choices = Game.rollAugmentChoices();
+        const overlay = document.getElementById('augment-overlay');
+        const grid = document.getElementById('augment-choices');
+        grid.innerHTML = '';
+
+        choices.forEach(aug => {
+            const card = document.createElement('div');
+            card.className = 'augment-card';
+            card.innerHTML = `
+                <span class="augment-icon">${aug.icon}</span>
+                <div class="augment-name">${aug.name}</div>
+                <div class="augment-desc">${aug.desc}</div>
+            `;
+            card.addEventListener('click', () => {
+                Game.applyAugment(aug);
+                overlay.classList.add('hidden');
+                this.updateAugmentBar();
+                this.updateAll();
+                if (typeof SoundManager !== 'undefined') SoundManager.playSFX('starup');
+                onComplete();
+            });
+            grid.appendChild(card);
+        });
+
+        overlay.classList.remove('hidden');
+    },
+
+    // ── Carousel Overlay ──
+    showCarouselOverlay(onComplete) {
+        const units = Game.generateCarouselUnits();
+        if (units.length === 0) { onComplete(); return; }
+
+        const overlay = document.getElementById('carousel-overlay');
+        const grid = document.getElementById('carousel-units');
+        grid.innerHTML = '';
+
+        units.forEach(template => {
+            const card = document.createElement('div');
+            card.className = 'carousel-unit';
+            const typeStr = template.types
+                .filter(t => !SYNERGIES[t]?.exclusive)
+                .map(t => `<span style="color:${TYPE_COLORS[t]}">${t}</span>`)
+                .join(' ');
+            card.innerHTML = `
+                <img src="${spriteURL(template.id)}" onerror="this.src='${staticURL(template.id)}'">
+                <div class="cu-name">${template.name}</div>
+                <div class="cu-types">${typeStr}</div>
+                <div class="cu-cost">${template.cost}💰 FREE!</div>
+            `;
+            card.addEventListener('click', () => {
+                if (Game.pickCarouselUnit(template)) {
+                    overlay.classList.add('hidden');
+                    this.renderBench();
+                    this.updateAll();
+                    if (typeof SoundManager !== 'undefined') SoundManager.playSFX('buy');
+                    onComplete();
+                }
+            });
+            grid.appendChild(card);
+        });
+
+        overlay.classList.remove('hidden');
+    },
+
+    // ── Augment Bar ──
+    updateAugmentBar() {
+        const bar = document.getElementById('augment-bar');
+        if (!bar) return;
+        bar.innerHTML = Game.playerAugments
+            .map(a => `<span class="augment-badge" title="${a.desc}">${a.icon} ${a.name}</span>`)
+            .join('');
+    },
+
+    // ── Spinner Reward Wheel ──
+    showSpinner(onComplete) {
+        const prize = Game.spinGold();
+        const segments = SPINNER_PRIZES;
+        const segAngle = 360 / segments.length;
+
+        // Create overlay
+        const overlay = document.createElement('div');
+        overlay.className = 'spinner-overlay';
+
+        // Build wheel using canvas
+        const canvas = document.createElement('canvas');
+        canvas.width = 340; canvas.height = 340;
+        const ctx = canvas.getContext('2d');
+        const cx = 170, cy = 170, radius = 155;
+
+        function drawWheel(rotation) {
+            ctx.clearRect(0, 0, 340, 340);
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(rotation * Math.PI / 180);
+
+            segments.forEach((seg, i) => {
+                const start = (i * segAngle) * Math.PI / 180;
+                const end = ((i + 1) * segAngle) * Math.PI / 180;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.arc(0, 0, radius, start, end);
+                ctx.closePath();
+                ctx.fillStyle = seg.color;
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // Text
+                ctx.save();
+                ctx.rotate(start + (end - start) / 2);
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 18px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.shadowColor = 'rgba(0,0,0,0.5)';
+                ctx.shadowBlur = 3;
+                ctx.fillText(`${seg.gold}💰`, radius * 0.62, 0);
+                ctx.restore();
+            });
+
+            // Center circle
+            ctx.beginPath();
+            ctx.arc(0, 0, 22, 0, Math.PI * 2);
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fill();
+            ctx.strokeStyle = '#FFD700';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.fillStyle = '#FFD700';
+            ctx.font = 'bold 14px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🎰', 0, 0);
+            ctx.restore();
+        }
+
+        // Pointer
+        overlay.innerHTML = `
+            <div class="spinner-container">
+                <div class="spinner-title">🎰 BONUS ROUND ${Game.stage}-${Game.stageRound}!</div>
+                <div class="spinner-wheel-wrap">
+                    <div class="spinner-pointer">▼</div>
+                </div>
+                <div class="spinner-result"></div>
+            </div>
+        `;
+
+        const wheelWrap = overlay.querySelector('.spinner-wheel-wrap');
+        wheelWrap.appendChild(canvas);
+        const resultEl = overlay.querySelector('.spinner-result');
+
+        document.body.appendChild(overlay);
+        requestAnimationFrame(() => overlay.classList.add('show'));
+
+        // Determine final angle to land on the prize
+        // Pointer is at TOP (12 o'clock = 270° in canvas coords where 0° = 3 o'clock)
+        // Segment i spans from (i * segAngle) to ((i+1) * segAngle) in canvas space
+        // We need the segment center to be at 270° (top) after rotation
+        const prizeIdx = segments.indexOf(prize);
+        const segCenter = prizeIdx * segAngle + segAngle / 2; // center of prize segment
+        const targetAngle = 270 - segCenter; // rotation to align segment center with top
+        const normalizedTarget = ((targetAngle % 360) + 360) % 360;
+        const totalSpin = 360 * 6 + normalizedTarget; // 6 full rotations + land on prize
+
+        // Animate spin
+        let currentAngle = 0;
+        const duration = 3500;
+        const startTime = performance.now();
+
+        function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+
+        function animate(now) {
+            const elapsed = now - startTime;
+            const progress = Math.min(elapsed / duration, 1);
+            currentAngle = totalSpin * easeOutCubic(progress);
+            drawWheel(currentAngle);
+
+            if (progress < 1) {
+                requestAnimationFrame(animate);
+            } else {
+                // Spin complete — show result
+                Game.player.gold += prize.gold;
+                resultEl.innerHTML = `<span class="spinner-gold-win">+${prize.gold} 💰</span>`;
+                resultEl.classList.add('show');
+                SoundManager.playSFX('levelup');
+
+                setTimeout(() => {
+                    overlay.classList.remove('show');
+                    setTimeout(() => {
+                        overlay.remove();
+                        UI.updateGold();
+                        if (onComplete) onComplete();
+                    }, 400);
+                }, 1800);
+            }
+        }
+
+        // Start spinning after a brief delay
+        setTimeout(() => requestAnimationFrame(animate), 600);
     },
 
     showGameOver() {

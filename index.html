@@ -86,6 +86,8 @@
             <div id="shop-cards"></div>
         </div>
     </div>
+    <!-- ═══ Augment Active Display (bottom-left) ═══ -->
+    <div id="augment-bar"></div>
 
     <!-- ═══ Info Panels (corner toggle) ═══ -->
     <div id="info-panels">
@@ -195,12 +197,29 @@
         </div>
     </div>
 
+    <!-- ═══ Augment Selection Overlay ═══ -->
+    <div id="augment-overlay" class="game-overlay hidden">
+        <div class="overlay-content augment-content">
+            <h2>🎁 Choose an Augment</h2>
+            <div id="augment-choices" class="augment-grid"></div>
+        </div>
+    </div>
+
+    <!-- ═══ Carousel Overlay ═══ -->
+    <div id="carousel-overlay" class="game-overlay hidden">
+        <div class="overlay-content carousel-content">
+            <h2>🎠 Carousel — Pick a Free Pokémon!</h2>
+            <div id="carousel-units" class="carousel-grid"></div>
+        </div>
+    </div>
+
     <!-- ═══ Sell Zone (appears on drag) ═══ -->
     <div id="sell-zone">🗑️ Drag here to sell</div>
 
     <!-- ═══ Battle Overlay ═══ -->
     <div id="battle-overlay">
         <div id="battle-board"></div>
+        <button id="btn-battle-speed" class="battle-speed-btn" title="Battle Speed">▶ x1</button>
     </div>
 
     <!-- ═══ Result Overlay ═══ -->

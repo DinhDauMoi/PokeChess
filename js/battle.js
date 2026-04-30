@@ -75,23 +75,40 @@ class BattleEngine {
         this.playerUnits = placeUnits(playerBoard, 'player');
         this.enemyUnits = placeUnits(enemyBoard, 'enemy');
 
-        // Apply synergy bonuses to player units
+        // Apply synergy bonuses to BOTH sides (fair game!)
         if (playerSynergies) {
             Game.applySynergyBonuses(this.playerUnits, playerSynergies);
+        }
+        // Calculate and apply enemy synergies (skip for PvE — wild Pokémon have no synergies)
+        if (!Game.isPvE) {
+            const enemySynergies = Game.getActiveSynergies(enemyBoard);
+            if (Object.keys(enemySynergies).length > 0) {
+                Game.applySynergyBonuses(this.enemyUnits, enemySynergies);
+            }
         }
 
         // Finalize stats
         [...this.playerUnits, ...this.enemyUnits].forEach(u => {
             const stats = Game.getUnitStats(u);
-            u.maxHp = Math.round(stats.hp * (1 + (u._bonusHp || 0)));
+            // For player units, add augment bonuses on top of synergy
+            const isPlayer = u.side === 'player';
+            const augAtk = isPlayer ? Game.getAugmentBonus('atk') : 0;
+            const augDef = isPlayer ? Game.getAugmentBonus('def') : 0;
+            const augHp  = isPlayer ? Game.getAugmentBonus('hp')  : 0;
+            const augSpd = isPlayer ? Game.getAugmentBonus('spd') : 0;
+
+            u.maxHp = Math.round(stats.hp * (1 + (u._bonusHp || 0) + augHp));
             u.currentHp = u.maxHp;
-            u.atk = Math.round(stats.atk * (1 + (u._bonusAtk || 0)));
-            u.def = Math.round(stats.def * (1 + (u._bonusDef || 0)));
-            u.spd = stats.spd * (1 + (u._bonusSpd || 0));
-            u.critChance = 0.1 + (u._bonusCrit || 0);
-            u.dodgeChance = u._bonusDodge || 0;
-            u.regen = u._bonusRegen || 0;
-            u.lifesteal = u._bonusLifesteal || 0;
+            u.atk = Math.round(stats.atk * (1 + (u._bonusAtk || 0) + augAtk));
+            u.def = Math.round(stats.def * (1 + (u._bonusDef || 0) + augDef));
+            u.spd = stats.spd * (1 + (u._bonusSpd || 0) + augSpd);
+            u.critChance = 0.1 + (u._bonusCrit || 0) + (isPlayer ? Game.getAugmentBonus('crit') : 0);
+            u.dodgeChance = (u._bonusDodge || 0) + (isPlayer ? Game.getAugmentBonus('dodge') : 0);
+            u.regen = (u._bonusRegen || 0) + (isPlayer ? Game.getAugmentBonus('regen') : 0);
+            u.lifesteal = (u._bonusLifesteal || 0) + (isPlayer ? Game.getAugmentBonus('lifesteal') : 0);
+            // Ice & Poison synergy flags (set by applySynergyBonuses)
+            u.iceTier = u._iceTier || -1;      // -1 = no ice synergy
+            u.poisonTier = u._poisonTier || -1; // -1 = no poison synergy
         });
     }
 
@@ -106,6 +123,14 @@ class BattleEngine {
             dead: false,
             moving: false,
             attacking: false,
+            // Status effects
+            slowAmount: 0,    // % attack speed reduction
+            slowTimer: 0,     // remaining slow duration
+            poisonDps: 0,     // damage per second from poison
+            poisonTimer: 0,   // remaining poison duration
+            frozen: false,    // stun from freeze
+            freezeTimer: 0,   // remaining freeze duration
+            _totalDmg: 0,     // total damage dealt (for DPS meter)
             _bonusAtk: 0, _bonusDef: 0, _bonusHp: 0,
             _bonusSpd: 0, _bonusCrit: 0, _bonusDodge: 0,
             _bonusRegen: 0, _bonusLifesteal: 0,
@@ -162,15 +187,59 @@ class BattleEngine {
             const playerWon = eAlive.length === 0;
             // Pass winner's surviving units for damage calculation
             const remaining = playerWon ? pAlive : eAlive;
-            setTimeout(() => this.onEnd(playerWon, remaining), 600);
+            // Include all units for DPS meter
+            const allPlayerUnits = [...this.playerUnits];
+            const allEnemyUnits = [...this.enemyUnits];
+            setTimeout(() => this.onEnd(playerWon, remaining, allPlayerUnits, allEnemyUnits), 600);
             return;
         }
 
         allUnits.forEach(unit => {
-            // Regen
+            // ── Status effect timers ──
+            const tickSec = this.TICK_RATE / 1000;
+
+            // Freeze (stun)
+            if (unit.frozen) {
+                unit.freezeTimer -= tickSec;
+                if (unit.freezeTimer <= 0) {
+                    unit.frozen = false;
+                    unit.freezeTimer = 0;
+                }
+                return; // Frozen units skip their turn entirely
+            }
+
+            // Slow timer decay
+            if (unit.slowTimer > 0) {
+                unit.slowTimer -= tickSec;
+                if (unit.slowTimer <= 0) {
+                    unit.slowAmount = 0;
+                    unit.slowTimer = 0;
+                }
+            }
+
+            // Poison DoT
+            if (unit.poisonTimer > 0) {
+                unit.poisonTimer -= tickSec;
+                const poisonDmg = unit.poisonDps * tickSec;
+                unit.currentHp -= poisonDmg;
+                if (unit.currentHp <= 0) {
+                    unit.currentHp = 0;
+                    unit.dead = true;
+                    this._addEvent(unit, '☠️', '#A040A0');
+                    this._spawnDeathVFX(unit);
+                    return;
+                }
+                if (unit.poisonTimer <= 0) {
+                    unit.poisonDps = 0;
+                    unit.poisonTimer = 0;
+                }
+            }
+
+            // Regen (reduced by poison anti-heal)
             if (unit.regen > 0) {
+                const regenMult = unit.poisonTimer > 0 ? 0.5 : 1.0; // Poison reduces healing
                 unit.currentHp = Math.min(unit.maxHp,
-                    unit.currentHp + unit.maxHp * unit.regen * (this.TICK_RATE / 1000));
+                    unit.currentHp + unit.maxHp * unit.regen * tickSec * regenMult);
             }
 
             // Find target
@@ -184,19 +253,21 @@ class BattleEngine {
             const dist = this._distance(unit, unit.target);
 
             if (dist <= unit.range + 0.5) {
-                // In range — attack
+                // In range — attack (apply slow reduction to attack speed)
                 unit.moving = false;
-                unit.attackTimer += this.TICK_RATE / 1000;
-                const attackInterval = 1.0 / unit.spd;
+                unit.attackTimer += tickSec;
+                const effectiveSpd = unit.spd * (1 - (unit.slowAmount || 0));
+                const attackInterval = 1.0 / Math.max(0.1, effectiveSpd);
 
                 if (unit.attackTimer >= attackInterval) {
                     unit.attackTimer = 0;
                     this._attack(unit, unit.target);
                 }
             } else {
-                // Move toward target
+                // Move toward target (slow also reduces movement)
                 unit.moving = true;
-                const speed = 2.0 * (this.TICK_RATE / 1000); // cells per second
+                const moveMult = 1 - (unit.slowAmount || 0) * 0.5;
+                const speed = 2.0 * tickSec * Math.max(0.3, moveMult);
                 const dx = unit.target.x - unit.x;
                 const dy = unit.target.y - unit.y;
                 const d = Math.sqrt(dx * dx + dy * dy);
@@ -247,6 +318,7 @@ class BattleEngine {
         if (isCrit) dmg = Math.round(dmg * 1.5);
 
         defender.currentHp -= dmg;
+        attacker._totalDmg += dmg;
 
         // Lifesteal
         if (attacker.lifesteal > 0) {
@@ -257,16 +329,32 @@ class BattleEngine {
         // Events
         this._addEvent(defender, isCrit ? `${dmg}!` : `${dmg}`, isCrit ? '#FFD700' : '#ff4444');
 
+        // ── Ice Synergy: Slow on hit ──
+        if (attacker.iceTier >= 0) {
+            const slowPct = [0.25, 0.40][attacker.iceTier] || 0.40;
+            defender.slowAmount = Math.max(defender.slowAmount || 0, slowPct);
+            defender.slowTimer = 2.5; // 2.5 second slow
+            // Tier 1: Freeze on crit (1.5s stun)
+            if (attacker.iceTier >= 1 && isCrit && !defender.frozen) {
+                defender.frozen = true;
+                defender.freezeTimer = 1.5;
+                this._addEvent(defender, '❄️', '#98D8D8');
+            }
+        }
+
+        // ── Poison Synergy: DoT on hit ──
+        if (attacker.poisonTier >= 0) {
+            const dotPct = [0.03, 0.04, 0.06][attacker.poisonTier] || 0.06;
+            defender.poisonDps = defender.maxHp * dotPct;
+            defender.poisonTimer = 3.0; // 3 second poison
+            this._addEvent(defender, '☠️', '#A040A0');
+        }
+
         if (defender.currentHp <= 0) {
             defender.currentHp = 0;
             defender.dead = true;
             this._addEvent(defender, '💀', '#ff0000');
-            // Death burst VFX
             this._spawnDeathVFX(defender);
-            // Play attacker's cry on KO
-            if (typeof SoundManager !== 'undefined') {
-                SoundManager.playCry(attacker.id);
-            }
         }
     }
 
